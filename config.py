@@ -1,0 +1,10 @@
+
+UAV_ID = 1#會變
+LEADER_ID = 1
+
+LOCAL_IP = "10.77.0.1"#會變
+LEADER_IP = "10.77.0.1"
+
+PORT = 5000
+
+IS_LEADER = (UAV_ID == LEADER_ID)#如果領頭機ID=自己的ID 自己是Leader
