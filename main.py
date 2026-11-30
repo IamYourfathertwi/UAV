@@ -1,6 +1,3 @@
-
-from time import time
-
 import config
 import communication
 import socket
@@ -19,11 +16,11 @@ def check_timeout():
         if uav_id == config.UAV_ID: #如果是自己就跳過
             continue
 
-    if info["Online"]:
-        elapsed_time = current_time - info["last_seen"] #經過時間 = 目前時間 - 最後看到無人機的時間
-        if elapsed_time > config.TIMEOUT: #如果經過時間大於設定的超時時間
-            info["Online"] = False #將無人機設為離線
-            print(f"UAV {uav_id} 離線，IP: {info['ip']}")
+        if info["Online"]:
+            elapsed_time = current_time - info["last_seen"] #經過時間 = 目前時間 - 最後看到無人機的時間
+            if elapsed_time >= config.TIMEOUT: #如果經過時間大於設定的超時時間
+                info["Online"] = False #將無人機設為離線
+                print(f"UAV {uav_id} 離線，IP: {info['ip']}")
 
 def leader():
 
@@ -151,7 +148,7 @@ def main():
         leader()
     else:
         print("Role: Follower")
-        register()
+        follower()
 
 if __name__ == "__main__":
     main()
