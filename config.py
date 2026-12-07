@@ -11,3 +11,13 @@ HEARTBEAT_INTERVAL = 1.0
 TIMEOUT = 3.0
 
 IS_LEADER = (UAV_ID == LEADER_ID)#如果領頭機ID=自己的ID 自己是Leader
+
+members = {
+    UAV_ID: {#建立成員表
+    "ip":LOCAL_IP,
+    "Online":True ,#是否在線
+    "last_seen":None,
+    "status":None
+    }
+
+}#最後看到無人機的時間
