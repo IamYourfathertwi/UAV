@@ -6,6 +6,12 @@ UAV_ID = int(os.getenv("UAV_ID", "1"))
 
 LEADER_ID = 1 #領頭的ID
 
+# 最大掃描間距，單位為公尺
+SCAN_SPACING = 2.0
+
+# 固定共同 GPS 原點 (緯度, 經度)
+GPS_ORIGIN = (-35.363261, 149.165230)
+
 
 # 無人機之間的通訊
 if SIMULATION:
@@ -47,15 +53,3 @@ members = {
     }
 
 }#最後看到無人機的時間
-
-
-
-if __name__ == "__main__":
-
-    print("模擬模式:", SIMULATION)
-    print("UAV ID:", UAV_ID)
-    print("是否為 Leader:", IS_LEADER)
-    print("本機 IP:", LOCAL_IP)
-    print("Leader IP:", LEADER_IP)
-    print("機間通訊 Port:", PORT)
-    print("飛控連線:", MAVLINK_CONNECTION)

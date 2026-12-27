@@ -4,12 +4,16 @@ import time
 import socket
 import status
 import command
-
+from coordinate import local_to_gps
 
 def follower():
 
     last_command_id = None
     last_command_result = None  # 最後一次指令執行結果
+
+    waypoint_index = 0  # 目前目標航點編號
+    moving = False      # 是否已發送航點移動指令
+    arrived_since = None # 開始符合航點抵達條件的時間
     
     while True:
 
@@ -27,6 +31,17 @@ def follower():
 
             start = time.monotonic()
             data["status"] = status.get_status()
+
+            # 回報搜索進度
+            if command.assigned_task is not None:
+                data["status"]["completed_waypoints"] = waypoint_index
+                data["status"]["total_waypoints"] = len(command.assigned_task["lines"]) * 2
+            # 移動期間持續檢查是否抵達
+            if (last_command_result
+                    and last_command_result.get("arrived") is False
+                    and command.has_arrived(command.move_target)):
+
+                last_command_result["arrived"] = True
             data["command_result"] = last_command_result 
             communication.send(data, config.LEADER_IP)
 
@@ -36,23 +51,44 @@ def follower():
                 if (reply["type"] == "HEARTBEAT_ACK"
                     and ip == config.LEADER_IP
                     and reply["uav_id"] == config.LEADER_ID):
-                    
+
                     last_ack = time.monotonic()
 
-                    cmd = reply.get("command")#看leadr傳來的指令是甚麼，存入command
-                    if cmd is not None:#沒有指令就不做任何事
+                    cmd = reply.get("command")  # 取得 Leader 指令
+
+                    if cmd is not None:
                         if cmd["command_id"] != last_command_id:
 
                             success = command.execute_command(cmd)
                             last_command_id = cmd["command_id"]
+
                             last_command_result = {
-                            "command_id": last_command_id,
-                            "success": success
-                            }  # 更新最後一次指令執行結果
+                                "command_id": last_command_id,
+                                "success": success
+                            }
+
+                            if cmd["action"] == "MOVE" and success:
+                                last_command_result["arrived"] = False
+
+                            # 收到新任務或重新開始搜索時重設進度
+                            if success and cmd["action"] in ("ASSIGN_TASK", "START_SEARCH"):
+                                waypoint_index = 0
+                                moving = False
+                                arrived_since = None
+
+                    # 搜索期間持續更新航點
+                    if status.task_state == "SEARCHING":
+
+                        waypoint_index, moving, arrived_since = update_search(
+                            waypoint_index, moving, arrived_since
+                        )
+
+            except socket.timeout:
+                arrived_since = None
 
 
             except socket.timeout:
-                pass
+                arrived_since = None
 
             # 檢查 Leader 是否逾時
             if time.monotonic() - last_ack >= config.TIMEOUT:
@@ -89,5 +125,52 @@ def register():
 
         except socket.timeout:
             print("等待 Leader，重新註冊...")
+
+
+def update_search(waypoint_index, moving, arrived_since):
+
+    task = command.assigned_task
+    lines = task["lines"]
+
+    # 取得目前掃描線及航點
+    line_index, point_index = divmod(waypoint_index, 2)
+    point = lines[line_index][point_index]
+
+    # 相對座標轉 GPS
+    target = local_to_gps(task["origin"], point)
+
+    # 尚未發送移動指令
+    if not moving:
+
+        if not command.move_to_gps(target):
+            status.task_state = "IDLE"
+            print("航點移動指令發送失敗")
+            return waypoint_index, False, None
+
+        return waypoint_index, True, None
+
+    # 尚未抵達或失去穩定懸停
+    if not command.has_arrived(target):
+        return waypoint_index, True, None
+
+    now = time.monotonic()
+
+    # 第一次符合抵達條件
+    if arrived_since is None:
+        return waypoint_index, True, now
+
+    # 持續確認懸停滿兩秒
+    if now - arrived_since < 1:
+        return waypoint_index, True, arrived_since
+
+    # 前往下一個航點
+    waypoint_index += 1
+
+    # 所有掃描線執行完成
+    if waypoint_index == len(lines) * 2:
+        status.task_state = "IDLE"
+        print("搜索完成")
+
+    return waypoint_index, False, None
 
 

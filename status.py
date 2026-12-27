@@ -144,6 +144,9 @@ def update_status():
             #---------- 位置、高度、速度 ----------
             elif msg.get_type() == "GLOBAL_POSITION_INT":
 
+                 # 只接收自身飛控的位置
+                if msg.get_srcSystem() != config.UAV_ID:
+                    continue
                 # 更新經緯度
                 data["lat"] = msg.lat / 1e7
                 data["lon"] = msg.lon / 1e7
@@ -226,21 +229,13 @@ def get_status():
 
         return result
 
-if __name__ == "__main__":
+def get_gps():
 
-    if connect():
+    current = get_status()
 
-        thread = threading.Thread(
-            target=update_status,
-            daemon=True
-        )
+    # 確認定位資料有效
+    if current["lat"] is None or current["lon"] is None:
+        return None
 
-        thread.start()
+    return current["lat"], current["lon"]
 
-        try:
-            while True:
-                print(get_status())
-                time.sleep(1)
-
-        except KeyboardInterrupt:
-            print("停止程式")
