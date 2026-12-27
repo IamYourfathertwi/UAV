@@ -43,7 +43,7 @@ def follower():
                     if cmd is not None:#沒有指令就不做任何事
                         if cmd["command_id"] != last_command_id:
 
-                            success = cmd.execute_command(cmd)
+                            success = command.execute_command(cmd)
                             last_command_id = cmd["command_id"]
                             last_command_result = {
                             "command_id": last_command_id,

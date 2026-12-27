@@ -3,6 +3,9 @@ import communication
 import time
 import socket
 import status
+import threading
+import queue
+import command
 
 
 
@@ -13,19 +16,43 @@ def leader():
     communication.sock.settimeout(0.5)
     last_print = time.monotonic()
 
-    commands = {
-    2: {#目標無人機ID
-        "command": {#要下達的指令
-            "command_id": 1,#指令編號
-            "action": "START_SEARCH"#指令內容
-        },
-        "command_result": None#指令結果
-    }
-}
+    commands = {}  # 指令管理表
+    command_id = 0  # 指令編號
 
-    command_result = None#是否已經取得這筆指令的執行結果
+
+    command_queue = queue.Queue()#建立資料佇列
+    threading.Thread(#建立新thread
+        target=command.input_command,#執行input的函式
+        args=(command_queue,),#傳入參數
+        daemon=True#主程式不必等待thread結束
+    ).start()#執行thread
+
 
     while True:
+
+        if not command_queue.empty():
+            target_id, action, altitude = command_queue.get()
+            if target_id == config.UAV_ID or target_id not in config.members:#目標ID是否是自己或不在成員表中
+                print("無效的目標 UAV")
+
+            elif not config.members[target_id]["Online"]:#目標是否在線
+                print("目標 UAV 離線")
+
+            elif (target_id in commands
+                and commands[target_id]["command_result"] is None):
+                print("上一筆指令尚未確認")
+
+            else:
+                command_id += 1#產生新的指令編號
+
+                commands[target_id] = {#儲存無人機的新指令
+                    "command": {
+                        "command_id": command_id,
+                        "action": action,
+                        "target_alt": altitude
+                    },
+                    "command_result": None
+                }
         try:
             data, ip = communication.receive() 
             uav_id = data["uav_id"]
@@ -52,6 +79,15 @@ def leader():
                 if uav_id in config.members: 
                     config.members[uav_id]["last_seen"] = time.monotonic() #更新最後看到無人機的時間
                     config.members[uav_id]["Online"] = True #更新在線狀態
+                    # 取得前一次及最新的狀態
+                    old_status = config.members[uav_id]["status"]
+                    new_status = data.get("status")
+
+                    # 判斷解鎖狀態是否改變
+                    if old_status and new_status:
+                        if old_status.get("armed") != new_status.get("armed"):
+                            print(f"UAV {uav_id} armed: {new_status.get('armed')}")
+
                     config.members[uav_id]["status"] = data.get("status")#更新無人機狀態
 
                     result = data.get("command_result")
