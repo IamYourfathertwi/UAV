@@ -242,3 +242,25 @@ def update_reallocation(tasks, pending_tasks, commands, command_id):
         print(f"補搜航點數量: {len(task['waypoints'])}")
 
     return command_id
+
+# 建立可透過 JSON 傳送的任務備份
+def build_backup(tasks, command_id):
+
+    backup_tasks = {}
+
+    for uid, task in tasks.items():
+
+        backup_tasks[uid] = {
+            "top_left": task["area"].top_left,
+            "bottom_right": task["area"].bottom_right,
+            "origin": task["origin"],
+            "start": task["start"],
+            "completed": task["completed"],
+            "search_id": task.get("search_id")
+        }
+
+    return {
+        "command_id": command_id,
+        "spacing": config.SCAN_SPACING,
+        "tasks": backup_tasks
+    }

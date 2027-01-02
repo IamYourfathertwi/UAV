@@ -88,10 +88,21 @@ def follower():# 跟隨機主程式，負責回報狀態、接收領頭機指令
                 arrived_since = None
                 arrived_since = None
 
-            # 檢查 Leader 是否逾時
+           # 檢查 Leader 是否逾時
             if time.monotonic() - last_ack >= config.TIMEOUT:
 
                 print("Leader 通訊逾時")
+
+                # 備援機接任 Leader
+                if config.UAV_ID == config.STANDBY_LEADER_ID:
+                    config.set_leader(config.UAV_ID)
+                    return
+
+                # 其他 Follower 改向備援機註冊
+                if config.LEADER_ID != config.STANDBY_LEADER_ID:
+                    config.set_leader(config.STANDBY_LEADER_ID)
+                    print(f"切換 Leader 至 UAV {config.LEADER_ID}")
+
                 break
 
             # 維持心跳傳送間隔

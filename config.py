@@ -5,6 +5,7 @@ SIMULATION = True  # True：SITL，False：實機
 UAV_ID = int(os.getenv("UAV_ID", "1"))
 
 LEADER_ID = 1 #領頭的ID
+STANDBY_LEADER_ID = 2  # 備援領頭機 ID
 
 # 最大掃描間距，單位為公尺
 SCAN_SPACING = 2.0
@@ -55,3 +56,17 @@ members = {
     }
 
 }#最後看到無人機的時間
+
+def set_leader(new_leader_id):
+    global LEADER_ID, LEADER_IP, IS_LEADER
+
+    LEADER_ID = new_leader_id
+
+    # 更新領頭機 IP
+    if SIMULATION:
+        LEADER_IP = f"127.0.0.{LEADER_ID}"
+    else:
+        LEADER_IP = f"10.77.0.{LEADER_ID}"
+
+    # 更新自己的角色
+    IS_LEADER = (UAV_ID == LEADER_ID)

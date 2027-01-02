@@ -24,12 +24,20 @@ def main():
 
     communication.init()
 
-    if config.IS_LEADER:
-        print(f"UAV {config.UAV_ID} | Leader")
-        leader.leader()
-    else:
-        print(f"UAV {config.UAV_ID} | Follower")
-        follower.follower()
+    while True:
+
+        if config.IS_LEADER:
+            print(f"UAV {config.UAV_ID} | Leader")
+            leader.leader()
+            return
+
+        else:
+            print(f"UAV {config.UAV_ID} | Follower")
+            follower.follower()
+
+            # 未切換角色則結束程式
+            if not config.IS_LEADER:
+                return
 
 if __name__ == "__main__":
     main()
