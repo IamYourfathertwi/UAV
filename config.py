@@ -9,6 +9,8 @@ LEADER_ID = 1 #領頭的ID
 # 最大掃描間距，單位為公尺
 SCAN_SPACING = 2.0
 
+# 跟隨機搜尋高度
+FOLLOWER_ALT = 3.0 
 # 固定共同 GPS 原點 (緯度, 經度)
 GPS_ORIGIN = (-35.363261, 149.165230)
 
@@ -40,7 +42,7 @@ BAUD_RATE = 57600  # UART 鮑率
 
 # 機間心跳設定
 HEARTBEAT_INTERVAL = 1.0
-TIMEOUT = 3.0
+TIMEOUT = 5.0
 
 IS_LEADER = (UAV_ID == LEADER_ID)#如果領頭機ID=自己的ID 自己是Leader
 

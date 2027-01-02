@@ -16,7 +16,8 @@ last_position = None   # 最後收到位置的時間
 last_battery = None    # 最後收到電量的時間
 
 stable_since = None  # 開始符合懸停條件的時間
-target_alt = 5.0  # 目標懸停高度，單位為公尺
+# 設定各機預設懸停高度
+target_alt = 5.0 if config.UAV_ID == config.LEADER_ID else config.FOLLOWER_ALT
 
 data = {
         "lat": None,    #緯度

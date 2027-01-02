@@ -6,6 +6,8 @@ import status
 import threading
 import queue
 import command
+import rejoin
+import reallocation
 from area import Area
 from coordinate import local_to_gps, gps_to_local
 from allocation import allocate_tasks
@@ -13,9 +15,9 @@ from path import get_scan_start
 
 
 FOLLOWERS = (2, 3)
-FOLLOWER_ALT = 3.0 #跟隨機的高度
+FOLLOWER_ALT = config.FOLLOWER_ALT #跟隨機的高度
 
-def leader():
+def leader():# 領頭機主程式，負責管理機群、收發訊息、分配任務及監控搜尋進度
 
     print("等待無人機加入...")
 
@@ -30,6 +32,7 @@ def leader():
     stage = None  # Leader 目前執行階段
     phase = None  # Follower 自動起飛階段
     tasks = {}  # 儲存各機的搜索任務
+    pending_tasks = {}  # 等待重新分配的任務
 
     command_queue = queue.Queue()#建立資料佇列
 
@@ -121,13 +124,21 @@ def leader():
 
             if data["type"] == "REGISTER": #REGISTER 申請加入雞群
 
-            
+                old_member = config.members.get(uav_id, {})
+
                 config.members[uav_id] = {
                     "ip": ip,
                     "Online": True,
                     "last_seen": time.monotonic(),
                     "status": None
                 } #將無人機加入成員表
+
+                # 重新註冊時保留失聯恢復機制
+                if "rejoin_ready" in old_member:
+
+                    rejoin.mark_disconnected(config.members[uav_id])
+
+                    print(f"UAV {uav_id} 重新連線，等待通訊穩定")
 
                 print(f"UAV {uav_id} 已加入")
                 
@@ -139,8 +150,15 @@ def leader():
                 communication.send(reply, ip)
             elif data["type"] == "HEARTBEAT": #每次收到心跳訊號
                 if uav_id in config.members: 
-                    config.members[uav_id]["last_seen"] = time.monotonic() #更新最後看到無人機的時間
-                    config.members[uav_id]["Online"] = True #更新在線狀態
+                    now = time.monotonic()
+
+                    config.members[uav_id]["last_seen"] = now
+                    config.members[uav_id]["Online"] = True
+
+                    # 確認通訊穩定後，判斷任務交還方式
+                    if rejoin.check_rejoin(uav_id, config.members[uav_id], now):
+
+                        rejoin.handle_rejoin(uav_id, pending_tasks)
                     # 取得前一次及最新的狀態
                     old_status = config.members[uav_id]["status"]
                     new_status = data.get("status")
@@ -153,6 +171,17 @@ def leader():
                     config.members[uav_id]["status"] = data.get("status")#更新無人機狀態
 
                     result = data.get("command_result")
+
+                    # 更新原始搜尋及補搜任務的進度
+                    reallocation.update_progress(
+                        tasks, pending_tasks, uav_id, new_status, result
+                    )
+
+                    # 處理重新加入後的補搜停止流程
+                    command_id = rejoin.update_stop(
+                        uav_id, new_status, result,
+                        pending_tasks, commands, command_id
+                    )
 
                     if uav_id in commands and result is not None:#如果指令在指令表中且有回傳結果
 
@@ -177,6 +206,7 @@ def leader():
                                     for uid in FOLLOWERS:
 
                                         command_id += 1
+                                        tasks[uid]["search_id"] = command_id
 
                                         commands[uid] = {
                                             "command": {
@@ -200,6 +230,20 @@ def leader():
     
                             print(f"UAV {uav_id} 已抵達目標")
 
+
+                    # 接手機停止補搜後返回原搜尋區域中心
+                    command_id = rejoin.return_to_center(
+                        uav_id, new_status, result,
+                        tasks, pending_tasks, commands, command_id
+                    )
+
+                    # 將剩餘搜尋任務交還原負責機
+                    command_id = rejoin.hand_back(
+                        uav_id, new_status,
+                        pending_tasks, commands, command_id
+                    )
+
+
                     reply = {
                             "type": "HEARTBEAT_ACK",
                             "uav_id": config.UAV_ID
@@ -215,7 +259,11 @@ def leader():
             pass
 
         config.members[config.UAV_ID]["status"] = status.get_status()
-        check_timeout()
+        check_timeout(tasks, pending_tasks)
+        # 檢查是否有任務需要重新分配
+        command_id = reallocation.update_reallocation(
+            tasks, pending_tasks, commands, command_id
+        )
 
         # 更新 Leader 中心任務
         if stage:
@@ -244,6 +292,10 @@ def leader():
 
                     # 執行任務分配演算法
                     tasks = allocate_tasks(area, followers)
+                    pending_tasks.clear()  # 新搜尋任務清除舊的待分配資料
+
+                    # 保存各機的完整搜尋任務
+                    reallocation.save_tasks(tasks, origin, config.SCAN_SPACING)
 
                     print("\n===== 任務分配結果 =====")
 
@@ -292,7 +344,7 @@ def leader():
             print_members()
             last_print = time.monotonic()
 
-def get_follower_positions(origin):
+def get_follower_positions(origin):# 取得各跟隨機的 GPS 位置，並轉換成相對於共同原點的座標
 
     positions = {}
 
@@ -317,7 +369,7 @@ def get_follower_positions(origin):
 
     return positions
 
-def update_center(stage, target, deadline):
+def update_center(stage, target, deadline): # 依序控制領頭機切換模式、解鎖、起飛及飛往搜尋區域中心
 
     fc, s = command.check_flight_controller()
 
@@ -375,7 +427,7 @@ def update_center(stage, target, deadline):
 
 
 
-def check_timeout():
+def check_timeout(tasks, pending_tasks):# 檢查各跟隨機是否超過指定時間未傳送訊息，並將失聯的無人機標記為離線
     
     current_time = time.monotonic() #取得目前時間
 
@@ -389,7 +441,12 @@ def check_timeout():
                 info["Online"] = False #將無人機設為離線
                 print(f"UAV {uav_id} 離線")
 
-def update_launch(phase, commands, command_id, deadline, target):
+                 # 初始化重新加入狀態
+                rejoin.mark_disconnected(info)
+
+                reallocation.handle_disconnection(tasks, pending_tasks, uav_id)
+
+def update_launch(phase, commands, command_id, deadline, target): # 依序控制跟隨機切換模式、解鎖、起飛，並確認是否穩定懸停
 
     states = []
     now = time.monotonic()
@@ -501,7 +558,7 @@ def update_launch(phase, commands, command_id, deadline, target):
     return action, command_id
 
 
-def print_members():
+def print_members():# 顯示機群成員的連線狀態、飛控資訊及搜尋進度
 
     print("\n===== Global State Table =====")
 
@@ -524,7 +581,7 @@ def print_members():
             print(f"Progress: {completed}/{total} ({progress:.1f}%)")
         print("-----------------------------")
 
-def stop_launch(commands):
+def stop_launch(commands):# 移除跟隨機尚未完成的自動起飛流程指令
 
     # 移除自動起飛流程的指令
     for uid in FOLLOWERS:

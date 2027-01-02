@@ -6,7 +6,7 @@ import status
 import command
 from coordinate import local_to_gps
 
-def follower():
+def follower():# 跟隨機主程式，負責回報狀態、接收領頭機指令及執行搜尋任務
 
     last_command_id = None
     last_command_result = None  # 最後一次指令執行結果
@@ -35,7 +35,7 @@ def follower():
             # 回報搜索進度
             if command.assigned_task is not None:
                 data["status"]["completed_waypoints"] = waypoint_index
-                data["status"]["total_waypoints"] = len(command.assigned_task["lines"]) * 2
+                data["status"]["total_waypoints"] = len(command.assigned_task["waypoints"])
             # 移動期間持續檢查是否抵達
             if (last_command_result
                     and last_command_result.get("arrived") is False
@@ -70,8 +70,9 @@ def follower():
                             if cmd["action"] == "MOVE" and success:
                                 last_command_result["arrived"] = False
 
-                            # 收到新任務或重新開始搜索時重設進度
-                            if success and cmd["action"] in ("ASSIGN_TASK", "START_SEARCH"):
+                            # 收到新任務或開始搜尋時重設進度
+                            if success and cmd["action"] in ("ASSIGN_TASK", "START_SEARCH", "RESUME_SEARCH"):
+
                                 waypoint_index = 0
                                 moving = False
                                 arrived_since = None
@@ -85,9 +86,6 @@ def follower():
 
             except socket.timeout:
                 arrived_since = None
-
-
-            except socket.timeout:
                 arrived_since = None
 
             # 檢查 Leader 是否逾時
@@ -100,7 +98,7 @@ def follower():
             elapsed = time.monotonic() - start
             time.sleep(max(0, config.HEARTBEAT_INTERVAL - elapsed))
 
-def register():
+def register():# 向領頭機發送加入機群的請求，並等待註冊成功的回覆
 
     data = { #建立註冊的資料
         "type": "REGISTER", #類型
@@ -127,14 +125,13 @@ def register():
             print("等待 Leader，重新註冊...")
 
 
-def update_search(waypoint_index, moving, arrived_since):
+def update_search(waypoint_index, moving, arrived_since):# 依序飛往搜尋航點，抵達並停留指定時間後前往下一個航點
 
     task = command.assigned_task
-    lines = task["lines"]
+    waypoints = task["waypoints"]
 
-    # 取得目前掃描線及航點
-    line_index, point_index = divmod(waypoint_index, 2)
-    point = lines[line_index][point_index]
+    # 取得目前掃及航點
+    point = waypoints[waypoint_index]
 
     # 相對座標轉 GPS
     target = local_to_gps(task["origin"], point)
@@ -167,7 +164,7 @@ def update_search(waypoint_index, moving, arrived_since):
     waypoint_index += 1
 
     # 所有掃描線執行完成
-    if waypoint_index == len(lines) * 2:
+    if waypoint_index == len(waypoints):
         status.task_state = "IDLE"
         print("搜索完成")
 

@@ -12,7 +12,7 @@ from path import generate_scan_lines
 move_target = None  # 目前移動目標 GPS
 assigned_task = None  # 儲存 Leader 分配的搜索任務
 
-def input_command(command_queue):
+def input_command(command_queue): #讀取使用者 輸入的指令 檢查格式後放入佇列
 
     while True:
 
@@ -90,7 +90,7 @@ def input_command(command_queue):
         except EOFError:
             return
 
-def check_flight_controller():
+def check_flight_controller():#檢查飛控連線和無人機id 是否正確 並取得飛空狀態
 
     fc = status.master
 
@@ -111,7 +111,7 @@ def check_flight_controller():
     return fc, current
 
 
-def set_guided():
+def set_guided():#將飛控切成guided 並確認是否切換成工
     fc, _ = check_flight_controller()
 
     if fc is None:
@@ -135,7 +135,7 @@ def set_guided():
     # 超時仍未確認
     return False
 
-def arm_vehicle():
+def arm_vehicle():# 檢查無人機狀態，執行馬達解鎖並確認是否成功
 
     # 取得已建立的飛控連線
     fc = status.master
@@ -188,7 +188,7 @@ def arm_vehicle():
     print("解鎖尚未確認")
     return False
     
-def sitl_flight(action, altitude):
+def sitl_flight(action, altitude):# 控制模擬無人機起飛至指定高度或降落
 
     fc = status.master
 
@@ -247,7 +247,7 @@ def sitl_flight(action, altitude):
     print(f"{action} 已送出，請確認飛控狀態")
     return True
 
-def execute_command(command):
+def execute_command(command):# 根據收到的指令，呼叫對應函式或切換任務狀態
 
     action = command["action"]#取得指令內容
     current_status = status.task_state#取得目前狀態
@@ -296,15 +296,11 @@ def execute_command(command):
 
         return sitl_flight(action, altitude)
     
-    if current_status == "IDLE" and action == "START_SEARCH":
+    # 開始原本的搜尋任務或接手補搜任務
+    if current_status == "IDLE" and action in ("START_SEARCH", "RESUME_SEARCH"):
 
         # 限制 Follower 在 SITL 執行
         if not config.SIMULATION or config.UAV_ID not in (2, 3):
-            return False
-
-        # 確認已取得搜索路徑
-        if not assigned_task or not assigned_task["lines"]:
-            print("尚未取得有效搜索路徑")
             return False
 
         s = status.get_status()
@@ -317,7 +313,20 @@ def execute_command(command):
             print("飛控未就緒或尚未穩定懸停")
             return False
 
+        # 接收新的補搜任務
+        if action == "RESUME_SEARCH":
+
+            if not save_resume_task(command):
+                print("補搜任務接收失敗")
+                return False
+
+        # 確認已取得搜尋航點
+        if not assigned_task or not assigned_task.get("waypoints"):
+            print("尚未取得有效搜尋路徑")
+            return False
+
         status.task_state = "SEARCHING"
+
         print("開始搜尋")
         return True
 
@@ -330,7 +339,7 @@ def execute_command(command):
 
     return False
 
-def save_task(cmd):
+def save_task(cmd):# 檢查領頭機分配的任務，產生弓字形搜尋路徑並儲存
 
     global assigned_task
 
@@ -359,13 +368,20 @@ def save_task(cmd):
     except (KeyError, TypeError, ValueError, OverflowError):
         return False
 
+    # 將掃描線展開成航點列表
+    waypoints = []
+
+    for line in lines:
+        waypoints.extend(line)
+
     # 儲存搜索任務
     assigned_task = {
         "origin": (lat, lon),
         "area": area,
         "corner": corner,
         "spacing": spacing,
-        "lines": lines
+        "lines": lines,
+        "waypoints": waypoints
     }
 
     # 顯示掃描路徑
@@ -443,3 +459,44 @@ def has_arrived(target):#抵達判斷程式
     position = gps_to_local(target, gps)
 
     return distance((0, 0), position) <= 1.0
+
+
+
+# 接收並保存 Leader 分配的剩餘搜尋航點
+def save_resume_task(cmd):
+
+    global assigned_task
+
+    try:
+        lat, lon = cmd["origin"]
+        waypoints = cmd["waypoints"]
+
+        # 檢查 GPS 原點
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            return False
+
+        # 確認有剩餘航點
+        if not isinstance(waypoints, list) or not waypoints:
+            return False
+
+        # 檢查每個航點的座標格式
+        for point in waypoints:
+
+            if not isinstance(point, (list, tuple)) or len(point) != 2:
+                return False
+
+            if not all(type(v) in (int, float) and isfinite(v) for v in point):
+                return False
+
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+
+    # 保存補搜任務
+    assigned_task = {
+        "origin": (lat, lon),
+        "waypoints": waypoints
+    }
+
+    print(f"收到補搜任務，共 {len(waypoints)} 個航點")
+
+    return True
